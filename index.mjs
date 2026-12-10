@@ -4,6 +4,7 @@ import { openBrowserSession } from "./browser.mjs"
 import { countResponsesModelTurns, packResponsesHistory } from "./history.mjs"
 import { createTurnLimitCache, parseTurnFeedback, turnLimitScope } from "./turn-limits.mjs"
 import { inspectStreamTurnLimit } from "./stream-limits.mjs"
+import { passwordLogin, passwordPrompts, webSessions } from "./session.mjs"
 
 const PROVIDER = "omniai"
 const SITE = "https://sub.omniai.cc"
@@ -44,7 +45,7 @@ async function requestJson(url, { token, method = "GET", body, signal, panel = f
     throw new ApiError(
       payload.message ?? payload.error?.message ?? `OmniAi HTTP ${response.status}`,
       response.status,
-      payload.code ?? payload.error?.code,
+      payload.reason ?? payload.error?.code ?? payload.error ?? payload.code,
     )
   }
   return "code" in payload ? payload.data : payload
@@ -141,11 +142,13 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
   const loginUrl = `${panelBase}/login`
   const historyPacking = options.historyPacking !== false
   const turnLimits = createTurnLimitCache(input.directory ?? input.worktree)
-  const renewing = new Map()
-  const renewedSessions = new Map()
   const provisioning = new Map()
 
   const panelRequest = (path, settings) => requestJson(`${panelBase}/api/v1${path}`, { ...settings, panel: true })
+  const login = passwordLogin(panelRequest, panelBase, SITE)
+  const { refresh: refreshAuth, withSession, latest } = webSessions({ provider: PROVIDER, client: input.client, login,
+    renew: (refreshToken, signal) => panelRequest("/auth/refresh", { method: "POST", body: { refresh_token: refreshToken }, signal }),
+  })
 
   async function listGroups(token, signal) {
     const groups = await panelRequest("/groups/available", { token, signal })
@@ -223,8 +226,8 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
     return { groups, keys: selected }
   }
 
-  async function sessionAuth(session, explicitKey, signal) {
-    const profile = await panelRequest("/auth/me", { token: session.accessToken, signal })
+  async function sessionAuth(session, explicitKey, signal, verifiedProfile) {
+    const profile = verifiedProfile ?? await panelRequest("/auth/me", { token: session.accessToken, signal })
     if (!profile?.id || typeof profile.email !== "string") throw new Error("OmniAi 未返回账号标识")
     if (explicitKey) {
       const [groups, keys] = await Promise.all([listGroups(session.accessToken, signal), listKeys(session.accessToken, signal)])
@@ -252,45 +255,6 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
       panelToken: session.accessToken,
       accountId: profile.email,
       metadata: { userId: profile.id, email: profile.email, groupKeys: routes.keys, primaryGroup, groups: routes.groups },
-    }
-  }
-
-  async function refreshAuth(auth, signal) {
-    if (!auth.refresh) throw new Error("网页会话已过期，请重新登录 OmniAi")
-    const previous = renewedSessions.get(keyOf(auth))
-    if (previous?.refresh === auth.refresh && previous.auth.expires > Date.now()) return previous.auth
-    const pending = renewing.get(auth.refresh)
-    if (pending) return pending
-    const task = (async () => {
-      const data = await panelRequest("/auth/refresh", {
-        method: "POST", body: { refresh_token: auth.refresh }, signal,
-      })
-      if (typeof data?.access_token !== "string" || typeof data.refresh_token !== "string" ||
-          !Number.isFinite(data.expires_in) || data.expires_in <= 0) {
-        throw new Error("OmniAi 未返回有效的续期会话")
-      }
-      const renewed = { ...auth, panelToken: data.access_token, refresh: data.refresh_token, expires: Date.now() + data.expires_in * 1000 }
-      renewedSessions.set(keyOf(auth), { refresh: auth.refresh, auth: renewed })
-      return renewed
-    })()
-    renewing.set(auth.refresh, task)
-    try {
-      return await task
-    } finally {
-      renewing.delete(auth.refresh)
-    }
-  }
-
-  async function withSession(auth, run, signal) {
-    const token = tokenOf(auth)
-    try {
-      return await run(token)
-    } catch (error) {
-      if (error.status !== 401) throw error
-      if (tokenOf(auth) !== token) return run(tokenOf(auth))
-      const renewed = await refreshAuth(auth, signal)
-      await input.client?.auth?.set({ path: { id: PROVIDER }, body: renewed })
-      return run(tokenOf(renewed))
     }
   }
 
@@ -424,8 +388,8 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
           label: "OmniAi 网页令牌（可自动签到）",
           prompts: [
             { type: "password", key: "accessToken", message: "网页 access_token 或 JSON", placeholder: "localStorage.auth_token" },
-            { type: "password", key: "refreshToken", message: "refresh_token（可选，用于续期）" },
-            { type: "password", key: "apiKey", message: "API Key（留空则复用或创建）" },
+            { type: "password", key: "refreshToken", message: "refresh_token（可选，用于续期）", optional: true },
+            { type: "password", key: "apiKey", message: "API Key（留空则复用或创建）", optional: true },
           ],
           async authorize(values, { signal } = {}) {
             try {
@@ -438,12 +402,24 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
             }
           },
         },
+        {
+          type: "api",
+          label: "OmniAi 邮箱密码登录（可自动重登）",
+          prompts: passwordPrompts(),
+          async authorize(values, { signal } = {}) {
+            try {
+              const { session, profile, saved } = await login(values, signal)
+              const result = await sessionAuth({ accessToken: session.panelToken, refreshToken: session.refresh, expiresAt: session.expires },
+                String(values.apiKey ?? "").trim(), signal, profile)
+              return { ...result, ...saved }
+            } catch (error) {
+              return { type: "failed", error: error.message }
+            }
+          },
+        },
       ],
       refreshLead: 5 * 60 * 1000,
-      async refresh(auth) {
-        if (!auth.refresh) return {}
-        return refreshAuth(auth)
-      },
+      refresh: refreshAuth,
       loader,
       async usage(getAuth) {
         const auth = await getAuth()
@@ -465,7 +441,7 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
               ? `今日已签到 · 连续 ${status.streak} 天 · 本月 ${status.monthCount} 天`
               : `今日可领 ${status.amount} USD · 连续 ${status.streak} 天`,
           })
-          if (!tokenOf(auth)) windows.push({ name: "每日签到", display: "需浏览器或网页令牌登录", aside: true })
+          if (!tokenOf(auth)) windows.push({ name: "每日签到", display: "需使用网站账号登录", aside: true })
           return { plan: usage.planName ?? "钱包余额", balance: `${balance.toFixed(2)} ${usage.unit ?? "USD"}`, windows }
         } catch (error) {
           return { error: error.message, windows: [] }
@@ -473,7 +449,7 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
       },
       async checkin(getAuth) {
         const auth = await getAuth()
-        if (!tokenOf(auth)) return { outcome: "ineligible", message: "请使用浏览器或网页令牌登录后签到" }
+        if (!tokenOf(auth)) return { outcome: "ineligible", message: "请使用网站账号登录后签到" }
         try {
           const state = await checkinStatus(auth)
           if (!state.enabled) return { outcome: "inactive", until: state.until, message: "签到已暂停" }
@@ -500,7 +476,7 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
             return { outcome: "done", ...(state ? { until: state.until, streak: state.streak } : {}), message: "今日已经签到" }
           }
           if (error.status === 403 && /暂停/.test(error.message)) return { outcome: "inactive", message: "签到已暂停" }
-          return { outcome: "failed", message: error.status === 401 ? "网页会话已过期，请重新登录 OmniAi" : error.message }
+          return { outcome: "failed", message: error.message }
         }
       },
     },
@@ -532,8 +508,7 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
         }
         const metadata = { ...auth.metadata, groups: routes.groups, groupKeys: routes.keys, modelGroups }
         if (JSON.stringify(metadata) !== JSON.stringify(auth.metadata)) {
-          const renewed = renewedSessions.get(keyOf(auth))
-          const current = renewed?.refresh === auth.refresh ? renewed.auth : auth
+          const current = latest(auth)
           await input.client?.auth?.set({ path: { id: PROVIDER }, body: { ...current, metadata } })
         }
         return entries

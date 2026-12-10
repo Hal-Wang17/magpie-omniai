@@ -1,6 +1,6 @@
 {
   "name": "agent2api-omniai",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "OmniAi 的 Agent2API 提供商插件，兼容 Magpie / OpenCode 插件接口。",
   "type": "module",
   "main": "./index.mjs",
@@ -13,6 +13,7 @@
   },
   "files": [
     "index.mjs",
+    "session.mjs",
     "browser.mjs",
     "history.mjs",
     "turn-limits.mjs",

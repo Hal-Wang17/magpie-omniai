@@ -1,0 +1,15 @@
+node_modules/
+.local/
+.env
+.env.*
+!.env.example
+*.tgz
+omni-turn-limits.json
+*.tmp
+.npmrc
+*.key
+*.pem
+*.log
+*.session.json
+plugin-auth.json
+PATCHES.md

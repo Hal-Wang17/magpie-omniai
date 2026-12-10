@@ -1,6 +1,6 @@
 # agent2api-omniai
 
-[OmniAi](https://sub.omniai.cc) 的 Agent2API 供应商插件，兼容 Magpie / OpenCode 插件接口。
+[OmniAI](https://sub.omniai.cc) 的 Agent2API 供应商插件，兼容 Magpie / OpenCode 插件接口。
 供应商 ID 为 `omniai`，模型以 `omniai/gpt-6.1-sol` 这样的名称出现。
 
 支持邮箱密码、浏览器、API Key 和网页令牌登录，多账号、每日签到、余额和今日用量、分组倍率与实时模型，以及 Responses 长会话的动态历史封装。
@@ -34,7 +34,7 @@ $pluginDir = (Resolve-Path .).Path
 & '<Magpie 安装目录>\magpie.exe' plugin login omniai
 ```
 
-在 Magpie 的供应商中也可以选择 OmniAi 并登录。自动签到入口为「供应商 → OmniAi → 编辑 → 高级 → 签到」，开启「OmniAi · 每日签到」后可设置签到时间及各账号的开关，用量卡片也会显示签到状态。新安装的插件默认关闭自动签到；插件列表中的启用开关与自动签到开关分别控制插件加载和每日签到。Magpie 按签到时间和站点返回的下次重置时间调度签到；插件本身不运行定时任务。
+在 Magpie 的供应商中也可以选择 OmniAI 并登录。自动签到入口为「供应商 → OmniAI → 编辑 → 高级 → 签到」，开启「OmniAI · 每日签到」后可设置签到时间及各账号的开关，用量卡片也会显示签到状态。新安装的插件默认关闭自动签到；插件列表中的启用开关与自动签到开关分别控制插件加载和每日签到。Magpie 按签到时间和站点返回的下次重置时间调度签到；插件本身不运行定时任务。
 
 OpenCode 可以在 `opencode.json` 中加载本地入口，再执行 `opencode auth login`：
 
@@ -48,22 +48,22 @@ Magpie 的每日签到、额度卡片、后台续期属于宿主扩展。独立 
 
 ## Magpie 图标
 
-`icon.png` 来自 OmniAi 网页实际显示的 Logo，随插件打包，由 `auth.icon` 以 `data:image/png;base64,...` 提供给 Magpie。`package.json` 的 `magpie.icon` 内嵌同一张图片，用于安装前的发现卡片。更换图标时替换该文件，再重新加载插件。站点的 `/logo.svg` 是默认 Sub2API 图标。
+`icon.png` 来自 OmniAI 网页实际显示的 Logo，随插件打包，由 `auth.icon` 以 `data:image/png;base64,...` 提供给 Magpie。`package.json` 的 `magpie.icon` 内嵌同一张图片，用于安装前的发现卡片。更换图标时替换该文件，再重新加载插件。站点的 `/logo.svg` 是默认 Sub2API 图标。
 
 ## 登录方式
 
 | 入口 | 使用方式 | 模型 | 每日签到 |
 | --- | --- | --- | --- |
-| OmniAi 邮箱密码登录 | 填写网站邮箱和密码；API Key 可选 | 支持 | 支持 |
-| OmniAi 浏览器登录 | 插件打开独立 Chrome / Edge，用户正常登录后自动接收会话 | 支持 | 支持 |
-| OmniAi API Key | 填入现有 Key，登录时请求实时模型列表验证 | 支持 | 需要网页会话 |
-| OmniAi 网页令牌 | 填入网页登录令牌或 JSON，可选刷新令牌 | 支持 | 支持 |
+| OmniAI 邮箱密码登录 | 填写网站邮箱和密码；API Key 可选 | 支持 | 支持 |
+| OmniAI 浏览器登录 | 插件打开独立 Chrome / Edge，用户正常登录后自动接收会话 | 支持 | 支持 |
+| OmniAI API Key | 填入现有 Key，登录时请求实时模型列表验证 | 支持 | 需要网页会话 |
+| OmniAI 网页令牌 | 填入网页登录令牌或 JSON，可选刷新令牌 | 支持 | 支持 |
 
 网站账号用邮箱标识，可以重复登录以更新同一账号。不同邮箱分别保存。
 网页会话保存为 OAuth 型凭据：`access` 是模型 API Key，`panelToken` 是网页令牌，`refresh` 是刷新令牌。
-想让 Agent2API 在刷新令牌失效后自动恢复，请在「账号 → 添加账号 → omniai」选择 **OmniAi 邮箱密码登录（可自动重登）**。此方式把密码存入 Agent2API 的加密账号凭据。浏览器登录和网页令牌登录仍可使用，不会保存密码。
+想让 Agent2API 在刷新令牌失效后自动恢复，请在「账号 → 添加账号 → OmniAI」选择 **OmniAI 邮箱密码登录（可自动重登）**。此方式把密码存入 Agent2API 的加密账号凭据。浏览器登录和网页令牌登录仍可使用，不会保存密码。
 
-网页令牌方式可以在已经登录 OmniAi 的浏览器控制台复制：
+网页令牌方式可以在已经登录 OmniAI 的浏览器控制台复制：
 
 ```js
 copy(JSON.stringify({
@@ -94,7 +94,7 @@ copy(JSON.stringify({
 
 ## 签到与额度
 
-OmniAi 的签到是独立接口，网页入口 `/custom/daily-checkin` 内嵌 `/checkin/`：
+OmniAI 的签到是独立接口，网页入口 `/custom/daily-checkin` 内嵌 `/checkin/`：
 
 | 用途 | 接口 | 凭据 |
 | --- | --- | --- |

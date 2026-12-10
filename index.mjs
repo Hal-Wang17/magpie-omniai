@@ -7,6 +7,7 @@ import { inspectStreamTurnLimit } from "./stream-limits.mjs"
 import { passwordLogin, passwordPrompts, webSessions } from "./session.mjs"
 
 const PROVIDER = "omniai"
+const DISPLAY_NAME = "OmniAI"
 const SITE = "https://sub.omniai.cc"
 const MODEL_SPECS = {
   "gpt-6-astra": { name: "GPT-6 Astra", context: 1050000, output: 128000 },
@@ -39,11 +40,11 @@ async function requestJson(url, { token, method = "GET", body, signal, panel = f
   try {
     payload = JSON.parse(text)
   } catch {
-    throw new ApiError(`OmniAi 返回了非 JSON 响应（HTTP ${response.status}）`, response.status)
+    throw new ApiError(`OmniAI 返回了非 JSON 响应（HTTP ${response.status}）`, response.status)
   }
   if (!response.ok || ("code" in payload && payload.code !== 0)) {
     throw new ApiError(
-      payload.message ?? payload.error?.message ?? `OmniAi HTTP ${response.status}`,
+      payload.message ?? payload.error?.message ?? `OmniAI HTTP ${response.status}`,
       response.status,
       payload.reason ?? payload.error?.code ?? payload.error ?? payload.code,
     )
@@ -76,12 +77,12 @@ function readCheckin(data) {
   if (!data || typeof data.enabled !== "boolean" || typeof data.checked_in !== "boolean" ||
       typeof data.can_checkin !== "boolean" || !Number.isSafeInteger(data.streak) ||
       !Number.isSafeInteger(data.month_count) || !Number.isFinite(Date.parse(data.next_reset_at))) {
-    throw new Error("OmniAi 签到状态格式异常")
+    throw new Error("OmniAI 签到状态格式异常")
   }
   if (![data.amount, data.base_amount, data.month_total].every(value =>
     (typeof value === "number" || typeof value === "string" && value.trim() !== "") &&
     Number.isFinite(Number(value)) && Number(value) >= 0)) {
-    throw new Error("OmniAi 签到金额格式异常")
+    throw new Error("OmniAI 签到金额格式异常")
   }
   const amount = Number(data.amount)
   const baseAmount = Number(data.base_amount)
@@ -153,7 +154,7 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
   async function listGroups(token, signal) {
     const groups = await panelRequest("/groups/available", { token, signal })
     if (!Array.isArray(groups) || groups.some(group => !Number.isSafeInteger(group.id) || group.id <= 0)) {
-      throw new Error("OmniAi 分组列表格式异常")
+      throw new Error("OmniAI 分组列表格式异常")
     }
     return groups.filter(group => group.status === "active" && group.platform === "openai").map(group => ({
       id: group.id,
@@ -175,7 +176,7 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
           !Number.isSafeInteger(data.page_size) || data.page_size < 1 ||
           (data.pages !== Math.ceil(data.total / data.page_size) && !(data.total === 0 && data.pages === 1)) ||
           data.items.length !== Math.min(data.page_size, data.total - keys.length)) {
-        throw new Error("OmniAi 密钥列表读取不完整，未创建或修改密钥")
+        throw new Error("OmniAI 密钥列表读取不完整，未创建或修改密钥")
       }
       if (page === 1) {
         total = data.total
@@ -183,12 +184,12 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
         pages = data.pages
       }
       if (data.total !== total || data.page_size !== size || data.pages !== pages) {
-        throw new Error("OmniAi 密钥列表在读取期间发生变化，未创建或修改密钥")
+        throw new Error("OmniAI 密钥列表在读取期间发生变化，未创建或修改密钥")
       }
       for (const key of data.items) {
         if (!Number.isSafeInteger(key.id) || ids.has(key.id) ||
             key.group_id !== null && !Number.isSafeInteger(key.group_id)) {
-          throw new Error("OmniAi 密钥列表格式异常")
+          throw new Error("OmniAI 密钥列表格式异常")
         }
         ids.add(key.id)
         keys.push(key)
@@ -200,7 +201,7 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
   async function listModels(key, signal) {
     const data = await requestJson(`${baseUrl}/models`, { token: key, signal })
     if (!Array.isArray(data?.data) || data.data.some(model => typeof model.id !== "string")) {
-      throw new Error("OmniAi 模型列表格式异常")
+      throw new Error("OmniAI 模型列表格式异常")
     }
     return data.data.filter(model => !model.id.startsWith("gpt-image"))
   }
@@ -220,7 +221,7 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
       const created = await panelRequest("/keys", {
         token, method: "POST", body: { name: `magpie-omniai-g${group.id}`, group_id: group.id }, signal,
       })
-      if (typeof created?.key !== "string" || !created.key) throw new Error("OmniAi 未返回新建的 API Key")
+      if (typeof created?.key !== "string" || !created.key) throw new Error("OmniAI 未返回新建的 API Key")
       selected[group.id] = created.key
     }
     return { groups, keys: selected }
@@ -228,7 +229,7 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
 
   async function sessionAuth(session, explicitKey, signal, verifiedProfile) {
     const profile = verifiedProfile ?? await panelRequest("/auth/me", { token: session.accessToken, signal })
-    if (!profile?.id || typeof profile.email !== "string") throw new Error("OmniAi 未返回账号标识")
+    if (!profile?.id || typeof profile.email !== "string") throw new Error("OmniAI 未返回账号标识")
     if (explicitKey) {
       const [groups, keys] = await Promise.all([listGroups(session.accessToken, signal), listKeys(session.accessToken, signal)])
       if (!keys.some(key => key.status === "active" && key.key === explicitKey && groups.some(group => group.id === key.group_id))) {
@@ -285,7 +286,7 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
           ? JSON.parse(typeof source === "string" ? source : new TextDecoder().decode(source)) : undefined
         const group = original?.model ? current.metadata?.modelGroups?.[original.model] : undefined
         const routedKey = group ? current.metadata.groupKeys[group] : key
-        if (!routedKey) throw new Error("该模型的分组 API Key 不可用，请重新登录 OmniAi")
+        if (!routedKey) throw new Error("该模型的分组 API Key 不可用，请重新登录 OmniAI")
         headers.set("authorization", `Bearer ${routedKey}`)
         headers.delete("x-api-key")
         headers.delete("x-goog-api-key")
@@ -338,7 +339,7 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
       config.provider ??= {}
       config.provider[PROVIDER] = {
         ...config.provider[PROVIDER],
-        name: PROVIDER, npm: "@ai-sdk/openai", api: baseUrl,
+        name: DISPLAY_NAME, npm: "@ai-sdk/openai", api: baseUrl,
         models: Object.fromEntries(Object.entries(MODEL_SPECS).map(([id, spec]) => [id, modelEntry(id, spec.name, baseUrl)])),
       }
     },
@@ -348,12 +349,12 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
       methods: [
         {
           type: "oauth",
-          label: "OmniAi 浏览器登录（可自动签到）",
+          label: "OmniAI 浏览器登录（可自动签到）",
           async authorize(_inputs, { signal } = {}) {
             const browser = await openBrowserSession(loginUrl, { signal })
             return {
               url: "", method: "auto", opened: true,
-              instructions: "请在独立的 Chrome / Edge 窗口登录 OmniAi，登录后会自动完成。",
+              instructions: "请在独立的 Chrome / Edge 窗口登录 OmniAI，登录后会自动完成。",
               async callback(_code, { signal: callbackSignal } = {}) {
                 try {
                   const found = await browser.session(5 * 60 * 1000, callbackSignal)
@@ -370,7 +371,7 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
         },
         {
           type: "api",
-          label: "OmniAi API Key",
+          label: "OmniAI API Key",
           prompts: [{ type: "password", key: "apiKey", message: "API Key", placeholder: "sk-…" }],
           async authorize(values, { signal } = {}) {
             try {
@@ -385,7 +386,7 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
         },
         {
           type: "api",
-          label: "OmniAi 网页令牌（可自动签到）",
+          label: "OmniAI 网页令牌（可自动签到）",
           prompts: [
             { type: "password", key: "accessToken", message: "网页 access_token 或 JSON", placeholder: "localStorage.auth_token" },
             { type: "password", key: "refreshToken", message: "refresh_token（可选，用于续期）", optional: true },
@@ -404,7 +405,7 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
         },
         {
           type: "api",
-          label: "OmniAi 邮箱密码登录（可自动重登）",
+          label: "OmniAI 邮箱密码登录（可自动重登）",
           prompts: passwordPrompts(),
           async authorize(values, { signal } = {}) {
             try {
@@ -430,7 +431,7 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
             tokenOf(auth) ? checkinStatus(auth).catch(error => ({ error: error.message })) : undefined,
           ])
           const balance = Number(usage.balance)
-          if (!Number.isFinite(balance)) throw new Error("OmniAi 未返回有效余额")
+          if (!Number.isFinite(balance)) throw new Error("OmniAI 未返回有效余额")
           const windows = [{ name: "账户余额", balance, unit: usage.unit ?? "USD" }]
           const today = usage.usage?.today
           if (today) windows.push({ name: "今日消费", display: `${today.actual_cost.toFixed(4)} USD · ${today.requests} 次请求 · ${today.total_tokens} tokens`, aside: true })

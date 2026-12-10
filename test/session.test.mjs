@@ -1,11 +1,10 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { readFileSync } from "node:fs"
 import * as exports from "../index.mjs"
 
-const provider = JSON.parse(readFileSync(new URL("../package.json", import.meta.url))).magpie.name
-const origin = provider === "omniai" ? "https://sub.omniai.cc" : "https://ai.chatflowsai.com"
 const factory = exports.OmniAiPlugin ?? exports.ChatflowsAiPlugin
+const provider = (await factory()).auth.provider
+const origin = provider === "omniai" ? "https://sub.omniai.cc" : "https://ai.chatflowsai.com"
 const example = { id: 12345, email: "account@example.test", balance: 10 }
 const password = "fictional test password "
 const flags = { turnstile_enabled: false, tencent_captcha_enabled: false, aliyun_captcha_enabled: false, login_agreement_enabled: false }

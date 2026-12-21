@@ -1,12 +1,17 @@
 // Adapted from magpie-plugin-xingchi (MIT, Copyright 2026 postdare).
 // 每次登录使用新的浏览器 profile，只接收 OmniAi 当前域名的会话。
 
-import { spawn } from "node:child_process"
+import { execFile, spawn } from "node:child_process"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync } from "node:fs"
 import { rm } from "node:fs/promises"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve, sep } from "node:path"
+import { promisify } from "node:util"
+
+const execFileAsync = promisify(execFile)
+const CHILD_PROXY_PROBE =
+  "process.stdout.write(JSON.stringify({https:process.env.HTTPS_PROXY||process.env.https_proxy||'',http:process.env.HTTP_PROXY||process.env.http_proxy||'',all:process.env.ALL_PROXY||process.env.all_proxy||'',no:process.env.NO_PROXY||process.env.no_proxy||''}))"
 
 const activeBrowsers = new Set()
 process.once("exit", () => {
@@ -17,7 +22,128 @@ process.once("exit", () => {
   }
 })
 
-export function browserArgs(profile, port, url) {
+function readEnvVar(env, name) {
+  if (!env) return ""
+  const direct = env[name] ?? env[name.toLowerCase()]
+  if (typeof direct === "string" && direct.trim()) return direct.trim()
+  const matched = Object.keys(env).find((key) => key.toUpperCase() === name)
+  const value = matched ? env[matched] : ""
+  return typeof value === "string" ? value.trim() : ""
+}
+
+function isLoopbackHost(hostname) {
+  const host = String(hostname ?? "").trim().toLowerCase().replace(/^\[|\]$/g, "")
+  return host === "localhost" || host.endsWith(".localhost") || host === "::1" || /^127\./.test(host)
+}
+
+export function isMagpieHost(env = process.env, globals = globalThis) {
+  return Boolean(
+    globals?.[Symbol.for("magpie.spawnedBy")] ||
+      globals?.[Symbol.for("magpie.opens")] ||
+      Object.keys(env ?? {}).some((key) => key.toUpperCase().startsWith("MAGPIE_")),
+  )
+}
+
+export async function probeChildProxyEnv(signal) {
+  const { stdout } = await execFileAsync(process.execPath, ["-e", CHILD_PROXY_PROBE], {
+    windowsHide: true,
+    timeout: 3000,
+    maxBuffer: 16384,
+    signal,
+  })
+  const parsed = JSON.parse(String(stdout ?? "{}").trim() || "{}")
+  return {
+    https: typeof parsed.https === "string" ? parsed.https.trim() : "",
+    http: typeof parsed.http === "string" ? parsed.http.trim() : "",
+    all: typeof parsed.all === "string" ? parsed.all.trim() : "",
+    no: typeof parsed.no === "string" ? parsed.no.trim() : "",
+  }
+}
+
+export function parseChromiumProxy(rawProxy) {
+  const text = String(rawProxy ?? "").trim()
+  if (!text) return null
+  let parsed
+  try {
+    parsed = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `http://${text}`)
+  } catch {
+    return null
+  }
+  const rawProtocol = parsed.protocol.toLowerCase()
+  const protocol =
+    rawProtocol === "socks5h:" ? "socks5:" : rawProtocol === "socks4a:" ? "socks4:" : rawProtocol
+  if (!["http:", "https:", "socks5:", "socks4:"].includes(protocol) || !parsed.host) {
+    return null
+  }
+  return {
+    server: `${protocol}//${parsed.host}`,
+    username: parsed.username ? decodeURIComponent(parsed.username) : "",
+    password: parsed.password ? decodeURIComponent(parsed.password) : "",
+  }
+}
+
+export async function resolveBrowserProxy(
+  url,
+  { env = process.env, globals = globalThis, probe = probeChildProxyEnv, signal } = {},
+) {
+  let target
+  try {
+    target = new URL(url)
+  } catch {
+    target = null
+  }
+  const magpieHost = isMagpieHost(env, globals)
+  if (target && isLoopbackHost(target.hostname)) {
+    return magpieHost ? { mode: "direct", args: ["--no-proxy-server"] } : { mode: "system", args: [] }
+  }
+
+  let values = {
+    https: readEnvVar(env, "HTTPS_PROXY"),
+    http: readEnvVar(env, "HTTP_PROXY"),
+    all: readEnvVar(env, "ALL_PROXY"),
+    no: readEnvVar(env, "NO_PROXY"),
+  }
+  if (magpieHost && !values.https && !values.http && !values.all) {
+    try {
+      values = await probe(signal)
+    } catch (error) {
+      if (error?.name === "AbortError" || signal?.aborted) throw error
+    }
+  }
+
+  const bypassRules = String(values.no ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .map((item) => (item === "::1" ? "[::1]" : item))
+  if (bypassRules.includes("*")) {
+    return { mode: "direct", args: ["--no-proxy-server"] }
+  }
+
+  const rawProxy =
+    target?.protocol === "http:"
+      ? values.http || values.all || values.https
+      : values.https || values.all || values.http
+  if (!rawProxy) {
+    return magpieHost ? { mode: "direct", args: ["--no-proxy-server"] } : { mode: "system", args: [] }
+  }
+
+  const parsed = parseChromiumProxy(rawProxy)
+  if (!parsed) {
+    return magpieHost ? { mode: "direct", args: ["--no-proxy-server"] } : { mode: "system", args: [] }
+  }
+  const bypass = bypassRules.join(";")
+  return {
+    mode: "proxy",
+    server: parsed.server,
+    username: parsed.username,
+    password: parsed.password,
+    bypass,
+    args: [`--proxy-server=${parsed.server}`, ...(bypass ? [`--proxy-bypass-list=${bypass}`] : [])],
+  }
+}
+
+export function browserArgs(profile, port, url, proxyArgs = []) {
   return [
     `--user-data-dir=${profile}`,
     `--remote-debugging-port=${port}`,
@@ -27,6 +153,7 @@ export function browserArgs(profile, port, url) {
     "--disable-sync",
     "--disable-default-apps",
     "--disable-background-mode",
+    ...proxyArgs,
     "--new-window",
     url,
   ]
@@ -235,16 +362,26 @@ export async function waitForBrowserSession(
 
 export async function openBrowserSession(
   url,
-  { targetPrefix = new URL(url).origin, profileDir: profileRoot = browserProfileDir(), signal } = {},
+  {
+    targetPrefix = new URL(url).origin,
+    profileDir: profileRoot = browserProfileDir(),
+    signal,
+    env = process.env,
+    globals = globalThis,
+    probe = probeChildProxyEnv,
+  } = {},
 ) {
   signal?.throwIfAborted()
-  const browser = findBrowser()
+  const browser = findBrowser(process.platform, env)
   if (!browser) {
     throw new Error(
       "未找到 Chrome 或 Edge，请设置 OMNIAI_BROWSER，或使用网页令牌登录",
     )
   }
-  const port = await freePort()
+  const [port, resolvedProxy] = await Promise.all([
+    freePort(),
+    resolveBrowserProxy(url, { env, globals, probe, signal }),
+  ])
   mkdirSync(profileRoot, { recursive: true, mode: 0o700 })
   const absoluteRoot = resolve(profileRoot)
   const profileDir = mkdtempSync(join(absoluteRoot, "login-"))
@@ -255,7 +392,7 @@ export async function openBrowserSession(
     chmodSync(profileDir, 0o700)
   } catch {}
 
-  const child = spawn(browser, browserArgs(profileDir, port, url), {
+  const child = spawn(browser, browserArgs(profileDir, port, url, resolvedProxy.args), {
     stdio: "ignore",
     detached: false,
   })

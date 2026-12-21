@@ -141,7 +141,8 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
   const baseUrl = new URL(options.baseUrl ?? `${SITE}/v1`).href.replace(/\/+$/, "")
   const panelBase = new URL(options.panelBaseUrl ?? new URL(baseUrl).origin).href.replace(/\/+$/, "")
   const loginUrl = `${panelBase}/login`
-  const historyPacking = options.historyPacking !== false
+  const historyPacking = () => typeof options.historyPacking === "boolean" ? options.historyPacking
+    : typeof input.magpie?.option === "function" ? input.magpie.option(PROVIDER, "historyPacking") : true
   const turnLimits = createTurnLimitCache(input.directory ?? input.worktree)
   const provisioning = new Map()
 
@@ -297,11 +298,13 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
         const userScope = turnLimitScope(baseUrl, routedKey, original.model)
         const modelScope = turnLimitScope(baseUrl, routedKey, original.model, "model")
         const pack = async () => {
-          if (!historyPacking) return original
+          const enabled = historyPacking()
+          if (!enabled) return original
           const [users, models] = await Promise.all([turnLimits.get(userScope), turnLimits.get(modelScope)])
           return { ...original, input: packResponsesHistory(original.input, users, models) }
         }
         const send = async (body, retryable) => {
+          const enabled = historyPacking()
           headers.delete("content-length")
           const sentModels = countResponsesModelTurns(body.input)
           const remember = async feedback => {
@@ -313,14 +316,14 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
           }
           const response = await fetch(target, { ...init, headers, body: JSON.stringify(body), redirect: "manual" })
           const inspected = await inspectStreamTurnLimit(response,
-            (_limit, feedback) => remember(feedback), { peek: retryable && historyPacking })
+            (_limit, feedback) => remember(feedback), { peek: retryable && enabled })
           const streamed = inspected.response.headers.get("content-type")?.includes("text/event-stream")
           const payload = !streamed && (!inspected.response.ok || inspected.response.headers.get("content-type")?.includes("application/json"))
             ? await inspected.response.clone().json().catch(() => undefined) : undefined
           const feedback = inspected.feedback ?? (payload?.status !== "completed" ? parseTurnFeedback(payload) : undefined)
           if (!feedback) return inspected.response
           await remember(feedback)
-          if (!historyPacking || !retryable || payload?.output?.length || payload?.response?.output?.length) return inspected.response
+          if (!enabled || !retryable || payload?.output?.length || payload?.response?.output?.length) return inspected.response
           const packed = await pack()
           const userCount = value => value.input.filter(item => item?.role === "user").length
           const reduced = feedback.metric === "model"
@@ -346,6 +349,16 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
     auth: {
       provider: PROVIDER,
       icon: `data:image/png;base64,${readFileSync(new URL("./icon.png", import.meta.url)).toString("base64")}`,
+      maxConcurrency: 4,
+      same(a, b) {
+        const idA = a?.metadata?.userId ?? a?.webLogin?.id
+        const idB = b?.metadata?.userId ?? b?.webLogin?.id
+        if (idA && idB) return String(idA) === String(idB)
+        return undefined
+      },
+      options: [
+        { key: "historyPacking", label: "长会话历史封装", description: "仅在遇到明确轮次上限错误时自动归档较早历史并重试一次。", default: true, placement: "top" },
+      ],
       methods: [
         {
           type: "oauth",

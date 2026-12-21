@@ -1,40 +1,23 @@
-# agent2api-omniai
+# magpie-omniai
 
-[OmniAI](https://sub.omniai.cc) 的 Agent2API 供应商插件，兼容 Magpie / OpenCode 插件接口。
-供应商 ID 为 `omniai`，模型以 `omniai/gpt-6.1-sol` 这样的名称出现。
+[OmniAI](https://sub.omniai.cc) 的 Magpie 供应商插件（兼容 OpenCode 插件接口）。供应商 ID 为 `omniai`，模型以 `omniai/gpt-6.1-sol` 这样的名称出现。
 
 支持邮箱密码、浏览器、API Key 和网页令牌登录，多账号、每日签到、余额和今日用量、分组倍率与实时模型，以及 Responses 长会话的动态历史封装。
 
 ## 安装
 
-在 Agent2API 的「插件」页面安装脚本插件，填入以下来源。
-
-```text
-github:Hal-Wang17/agent2api-omniai
-```
-
-加载后，在账号页面选择 `omniai`。如果此前安装过上游版本，请先备份 Agent2API 数据。两个包由各自的包名识别，同时安装时可能分配带后缀的提供商 ID。
-
 从 GitHub 安装：
 
 ```sh
-magpie plugin add github:Hal-Wang17/agent2api-omniai
+magpie plugin add github:Hal-Wang17/magpie-omniai
 magpie plugin login omniai
 magpie provider test omniai
 magpie quota omniai
 ```
 
-从源码本地安装时，在本项目目录执行 `magpie plugin add .`，登录和验证命令相同。
+也可以在 Magpie 界面的「插件」中添加 `github:Hal-Wang17/magpie-omniai`。从源码本地安装时，在本项目目录执行 `magpie plugin add .`。
 
-Windows 未把 Magpie 加到 PATH 时，使用它的安装路径：
-
-```powershell
-$pluginDir = (Resolve-Path .).Path
-& '<Magpie 安装目录>\magpie.exe' plugin add $pluginDir
-& '<Magpie 安装目录>\magpie.exe' plugin login omniai
-```
-
-在 Magpie 的供应商中也可以选择 OmniAI 并登录。自动签到入口为「供应商 → OmniAI → 编辑 → 高级 → 签到」，开启「OmniAI · 每日签到」后可设置签到时间及各账号的开关，用量卡片也会显示签到状态。新安装的插件默认关闭自动签到；插件列表中的启用开关与自动签到开关分别控制插件加载和每日签到。Magpie 按签到时间和站点返回的下次重置时间调度签到；插件本身不运行定时任务。
+自动签到入口为「供应商 → OmniAI → 编辑 → 高级 → 签到」，开启「OmniAI · 每日签到」后可设置签到时间及各账号的开关，用量卡片也会显示签到状态。新安装的插件默认关闭自动签到；Magpie 按签到时间和站点返回的下次重置时间调度签到，插件本身不运行定时任务。
 
 OpenCode 可以在 `opencode.json` 中加载本地入口，再执行 `opencode auth login`：
 
@@ -44,24 +27,24 @@ OpenCode 可以在 `opencode.json` 中加载本地入口，再执行 `opencode a
 }
 ```
 
-Magpie 的每日签到、额度卡片、后台续期属于宿主扩展。独立 OpenCode 不会自动执行这些 Magpie 专有功能。
+Magpie 的每日签到、额度卡片、后台续期属于宿主扩展，独立 OpenCode 不会自动执行这些功能。
 
 ## Magpie 图标
 
-`icon.png` 来自 OmniAI 网页实际显示的 Logo，随插件打包，由 `auth.icon` 以 `data:image/png;base64,...` 提供给 Magpie。`package.json` 的 `magpie.icon` 内嵌同一张图片，用于安装前的发现卡片。更换图标时替换该文件，再重新加载插件。站点的 `/logo.svg` 是默认 Sub2API 图标。
+`icon.png` 来自 OmniAI 网页实际显示的 Logo，随插件打包，由 `auth.icon` 以 `data:image/png;base64,...` 提供给 Magpie。`package.json` 的 `magpie.icon` 内嵌同一张图片，用于安装前的发现卡片。
 
 ## 登录方式
 
 | 入口 | 使用方式 | 模型 | 每日签到 |
 | --- | --- | --- | --- |
-| OmniAI 邮箱密码登录 | 填写网站邮箱和密码；API Key 可选 | 支持 | 支持 |
 | OmniAI 浏览器登录 | 插件打开独立 Chrome / Edge，用户正常登录后自动接收会话 | 支持 | 支持 |
 | OmniAI API Key | 填入现有 Key，登录时请求实时模型列表验证 | 支持 | 需要网页会话 |
 | OmniAI 网页令牌 | 填入网页登录令牌或 JSON，可选刷新令牌 | 支持 | 支持 |
+| OmniAI 邮箱密码登录 | 填写网站邮箱和密码；API Key 可选 | 支持 | 支持 |
 
-网站账号用邮箱标识，可以重复登录以更新同一账号。不同邮箱分别保存。
-网页会话保存为 OAuth 型凭据：`access` 是模型 API Key，`panelToken` 是网页令牌，`refresh` 是刷新令牌。
-想让 Agent2API 在刷新令牌失效后自动恢复，请在「账号 → 添加账号 → OmniAI」选择 **OmniAI 邮箱密码登录（可自动重登）**。此方式把密码存入 Agent2API 的加密账号凭据。浏览器登录和网页令牌登录仍可使用，不会保存密码。
+网站账号按邮箱与用户 ID 识别，同一账号重复登录会原地更新，不同账号分别保存。网页会话保存为 OAuth 型凭据：`access` 是模型 API Key，`panelToken` 是网页令牌，`refresh` 是刷新令牌。
+
+选择 **OmniAI 邮箱密码登录（可自动重登）** 时，密码保存在 Magpie 的账号凭据存储中。宿主会在网页会话临近过期时续期，网页请求返回 401 时也会在宿主锁保护下触发一次续期；只有刷新接口明确拒绝刷新令牌时，使用邮箱密码添加的账号才会在后台重新登录官方网站，并通过原邮箱和用户 ID 核验后保存。
 
 网页令牌方式可以在已经登录 OmniAI 的浏览器控制台复制：
 
@@ -73,12 +56,7 @@ copy(JSON.stringify({
 }))
 ```
 
-把整块 JSON 粘贴到网页令牌栏即可。也可分别填写裸 access_token 和 refresh_token。
-留空 API Key 时，插件优先复用账号已有的有效分组 Key；缺少 Key 的可用 OpenAI 分组会在浏览器或网页令牌登录时创建一把 `magpie-omniai-g<分组ID>`。
-显式填写的 API Key 会先核对是否属于当前网页账号的有效分组；校验失败时不会创建其他 Key。
-读取 Key 分页失败时停止登录，避免误判为没有 Key。刷新模型只读取现有 Key，不创建或改绑。
-
-开启 Agent2API 的「自动维护 → 凭证维护」后，宿主会在网页会话临近过期时续期，网页请求返回 401 时也可触发一次续期。只有刷新接口明确拒绝刷新令牌时，使用邮箱密码添加的账号才会在后台重新登录官方网站；新会话通过原邮箱和用户 ID 核验后才保存。恢复仅更新网页令牌及有效期，不重建模型 API Key。网络故障或限流不触发密码登录；网站要求额外验证或密码已经更改时，需要手动重新登录。
+留空 API Key 时，插件优先复用账号已有的有效分组 Key；缺少 Key 的可用 OpenAI 分组会在登录时创建一把 `magpie-omniai-g<分组ID>`。刷新模型只读取现有 Key，不创建或改绑。
 
 ## 浏览器窗口
 
@@ -94,8 +72,6 @@ copy(JSON.stringify({
 
 ## 签到与额度
 
-OmniAI 的签到是独立接口，网页入口 `/custom/daily-checkin` 内嵌 `/checkin/`：
-
 | 用途 | 接口 | 凭据 |
 | --- | --- | --- |
 | 账号识别 | `GET /api/v1/auth/me` | 网页令牌 |
@@ -106,75 +82,40 @@ OmniAI 的签到是独立接口，网页入口 `/custom/daily-checkin` 内嵌 `/
 | 实时模型 | `GET /v1/models` | API Key |
 | 余额和用量 | `GET /v1/usage` | API Key |
 
-签到先查询状态，再决定是否领取。站点关闭、今日已签、账号不可领取都不会提交领取。
-HTTP 409 映射为今日已签；其他失败保留原因，不自动重发领取请求。再次执行时会先查状态。
-奖励金额由站点返回，基础奖励不写死；字符串金额在接口入口转换为数值。
-连续天数使用真实 `streak`，与本月签到天数分别展示。下次重置使用站点的 `next_reset_at`。
-
-余额窗口使用真实钱包余额，不把签到金额当成可提现现金。今日消费、请求数和 token 数来自用量接口。
+签到先查询状态，再决定是否领取。站点关闭、今日已签、账号不可领取都不会提交领取。HTTP 409 映射为今日已签；其他失败保留原因，不自动重发领取请求。奖励金额与连续天数使用站点真实返回，下次重置使用 `next_reset_at`。
 
 ## 模型与分组
 
-实时模型以当前账号各 OpenAI 分组 Key 的 `/v1/models` 为准；同名模型保留一条，优先主分组，再按倍率排序。
-模型 ID 保持上游原名，分组路由存在账号元数据中，请求时使用该组 Key。
-当前适配 OpenAI Responses 分组；其他协议分组需要分别验证后接入。
+实时模型以当前账号各 OpenAI 分组 Key 的 `/v1/models` 为准；同名模型保留一条，优先主分组，再按倍率排序。模型 ID 保持上游原名，分组路由存在账号元数据中，请求时使用该组 Key。
 
-GPT-6 Astra、GPT-6.1 Sol 的模型规格采用参考目录的 1,050,000 总上下文 / 128,000 最大输出值；该值是客户端规格配置，不代表本插件已实测完整窗口。
-未知模型使用 128,000 / 32,768 规格，推理能力不擅自推定。
-刷新目录只发送查询，不为每个模型自动发送付费能力探测。
+## 轮次限制处理与插件选项
 
-## 轮次限制处理
+插件只识别明确的 `session_turn_limit_exceeded`，分别处理用户轮数与模型回复条目预算；明确失败且尚未输出时从原始历史封装较早已完成记录并重试一次。预算按网关、Key、模型和限制类型隔离，哈希保存在 Magpie 配置目录的 `omni-turn-limits.json`，有效期 1 小时。
 
-插件只识别明确的 `session_turn_limit_exceeded`，分别处理用户轮数与模型回复条目预算。
-收到“模型已回复 N 轮”时，N 视为被拒绝时的计数，不能当成精确上限。
-
-上限未知时发送原始历史。明确失败后，从原始历史封装较早的已完成记录，并在还没有输出时重试一次：
-
-- 用户轮次有明确上限时，保留近期原生回合，并为封装容器预留余量。
-- 只有模型拒绝计数时，先以拒绝计数和实际发送条目数的较小值的一半作为预算，再留 5 个条目的余量。
-- 旧历史保留角色、字段和原文 JSON，图片、文件、音频仍作为原生附件携带。
-- 保留未完成工具调用及跨边界引用，不拆开推理与同一响应的工具调用；无法安全减少时保留原请求。
-- 普通限流、额度不足和上游错误不触发轮次重试。
-- 流式开头最多预读 1 秒 / 64 KiB；已经开始输出的内容和工具调用不重放，后续错误只更新下一次请求的预算。
-
-预算按实际网关、Key、模型和限制类型隔离，保存在 Magpie 配置目录的 `omni-turn-limits.json`，有效期 1 小时。
-文件只包含 SHA-256 组合哈希、预算和时间，不保存 API Key 原文。成功请求不会延长缓存有效期。
-
-历史封装改变传输结构，不生成摘要、不减少 token 占用，也不扩大上下文窗口。它不会执行 Codex `/compact`，不会自动新建聊天。
-可以关闭：
+可在 Magpie 的 OmniAI 供应商编辑页直接切换「长会话历史封装」，或在终端执行：
 
 ```sh
-magpie plugin options agent2api-omniai '{"historyPacking":false}'
+magpie plugin options magpie-omniai '{"historyPacking":false}'
 ```
-
-其他选项：`baseUrl`（默认 `https://sub.omniai.cc/v1`）、`panelBaseUrl`（默认跟随网关 origin）、`userAgent`（可选完整字符串，默认保留调用方）。
-鉴权只注入配置网关同源请求，跨域请求移除凭据，携带凭据的请求不自动跟随重定向。
 
 ## 验证
 
-离线回归需要 Bun：
+离线回归测试：
 
 ```sh
 bun test
+npm pack --dry-run
 ```
 
-真实接口检查使用 Node.js 22 以上版本或 Bun，不需要运行时依赖。请先进入本项目目录：
+真实接口检查：
 
 ```sh
 node scripts/smoke.mjs --browser
 ```
 
-也可以通过环境变量提供 `OMNIAI_API_KEY`，或用 `OMNIAI_SESSION_FILE` 指向包含上述网页令牌 JSON 的本地文件。
-默认会验证登录、目录、用量、普通响应、流式响应、工具调用，以及 105 / 205 次工具历史的恢复和内容保留，会产生真实模型调用用量。
-`--read-only` 只查询登录、目录和用量，不创建账户 Key、不调用模型、不签到，也不能与 `--browser` 或 `--checkin` 同时使用。
-`--refresh` 显式续期网页会话；与 `OMNIAI_SESSION_FILE` 同时使用时，成功后会以原子写入方式更新该文件，权限保持为仅当前用户可读写。`--checkin` 明确执行真实签到并再次查询确认。
-
 ## 参考与许可
 
-浏览器登录、历史封装、轮次缓存及流式错误处理参考并改编自
-[2228293026/magpie-plugin-xingchi](https://github.com/2228293026/magpie-plugin-xingchi)，
-基于提交 `206ffe9be03457449198005d93409c4e18d19520`（v0.4.1）。
-保留原作者 postdare 的 MIT 版权声明，详见 [LICENSE](LICENSE)。
+浏览器登录、历史封装、轮次缓存及流式错误处理参考并改编自 [2228293026/magpie-plugin-xingchi](https://github.com/2228293026/magpie-plugin-xingchi)（v0.4.1）。保留原作者 postdare 的 MIT 版权声明，详见 [LICENSE](LICENSE)。
 
 ## 上游来源
 

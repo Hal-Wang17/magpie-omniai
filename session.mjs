@@ -82,7 +82,7 @@ export function passwordLogin(panel, panelBase, officialOrigin) {
 
 const digest = value => createHash("sha256").update(JSON.stringify(value)).digest("hex")
 const sessionID = auth => digest([auth?.accountId, auth?.key ?? auth?.access, auth?.panelToken, auth?.refresh, auth?.expires, auth?.webLogin, auth?.password])
-const parts = auth => ({ panelToken: auth.panelToken, refresh: auth.refresh, expires: auth.expires, agent2apiSignIn: "renewed" })
+const parts = auth => ({ panelToken: auth.panelToken, refresh: auth.refresh, expires: auth.expires })
 function remember(map, id, value) {
   map.set(id, value)
   if (map.size > 128) map.delete(map.keys().next().value)
@@ -146,6 +146,18 @@ export function webSessions({ provider, client, renew, login }) {
 
   async function saveSession(auth, patch) {
     if (!client?.auth?.set) return
+    if (typeof client.auth.lock === "function") {
+      let locked = false
+      await client.auth.lock({ path: { id: provider } }, async current => {
+        locked = true
+        const stored = current ?? auth
+        if (sessionID(stored) !== sessionID(auth) && sessionID(stored) !== sessionID({ ...auth, ...patch })) {
+          throw new Error("账号凭据已更改，请重新执行操作")
+        }
+        await client.auth.set({ path: { id: provider }, body: { ...stored, ...patch } })
+      })
+      if (locked) return
+    }
     const record = await client.auth.get?.({ path: { id: provider } })
     const stored = record?.data ?? auth
     if (sessionID(stored) !== sessionID(auth) && sessionID(stored) !== sessionID({ ...auth, ...patch })) {
@@ -159,16 +171,11 @@ export function webSessions({ provider, client, renew, login }) {
     try { return await run(current.panelToken) }
     catch (error) {
       if (error?.status !== 401) throw error
-      try {
-        const patch = await renewSession(current, signal)
-        await saveSession(auth, patch)
-        return await run(patch.panelToken)
-      } catch (failure) {
-        if (failure.signIn === "expired") await saveSession(auth, { agent2apiSignIn: "expired" }).catch(() => {})
-        throw failure
-      }
+      const patch = await renewSession(current, signal)
+      await saveSession(auth, patch)
+      return await run(patch.panelToken)
     }
   }
 
-  return { latest, withSession, refresh: auth => auth?.refresh || auth?.webLogin ? renewSession(auth) : {} }
+  return { latest, withSession, refresh: auth => auth?.refresh || auth?.webLogin ? renewSession(auth) : undefined }
 }

@@ -1,9 +1,10 @@
 {
-  "name": "agent2api-omniai",
-  "version": "0.2.1",
-  "description": "OmniAI 的 Agent2API 提供商插件，兼容 Magpie / OpenCode 插件接口。",
+  "name": "magpie-omniai",
+  "version": "0.3.0",
+  "description": "OmniAI 的 Magpie 供应商插件：浏览器、邮箱密码、API Key 与网页令牌登录，多账号、每日签到、分组倍率与长会话处理。",
   "type": "module",
   "main": "./index.mjs",
+  "exports": "./index.mjs",
   "engines": {
     "node": ">=22"
   },
@@ -26,17 +27,20 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Hal-Wang17/agent2api-omniai.git"
+    "url": "git+https://github.com/Hal-Wang17/magpie-omniai.git"
   },
   "bugs": {
-    "url": "https://github.com/Hal-Wang17/agent2api-omniai/issues"
+    "url": "https://github.com/Hal-Wang17/magpie-omniai/issues"
   },
-  "homepage": "https://github.com/Hal-Wang17/agent2api-omniai#readme",
+  "homepage": "https://github.com/Hal-Wang17/magpie-omniai#readme",
   "keywords": [
-    "agent2api",
     "magpie",
+    "magpie-plugin",
     "opencode",
+    "opencode-plugin",
+    "provider",
     "omniai",
+    "openai-responses",
     "checkin"
   ],
   "magpie": {

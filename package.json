@@ -1,6 +1,6 @@
 {
   "name": "magpie-omniai",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "OmniAI 的 Magpie 供应商插件：浏览器、邮箱密码、API Key 与网页令牌登录，多账号、每日签到、分组倍率与长会话处理。",
   "type": "module",
   "main": "./index.mjs",

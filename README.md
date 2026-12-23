@@ -1,8 +1,8 @@
 # magpie-omniai
 
-[OmniAI](https://sub.omniai.cc) 的 Magpie 供应商插件（兼容 OpenCode 插件接口）。供应商 ID 为 `omniai`，模型以 `omniai/gpt-6.1-sol` 这样的名称出现。
+[OmniAI](https://sub.omniai.cc) 的 Magpie 供应商插件（兼容 OpenCode 插件接口）。供应商 ID 为 `omniai`，模型以 `omniai/gpt-6.1-sol`、`omniai/claude-…`、`omniai/gemini-…` 这样的名称出现。
 
-支持邮箱密码、浏览器、API Key 和网页令牌登录，多账号、每日签到、余额和今日用量、分组倍率与实时模型，以及 Responses 长会话的动态历史封装。
+支持邮箱密码、浏览器、API Key 和网页令牌登录，多账号、每日签到、余额和今日用量、分组倍率与实时模型、按模型家族使用原生协议，以及 Responses 长会话的动态历史封装。
 
 ## 安装
 
@@ -56,7 +56,7 @@ copy(JSON.stringify({
 }))
 ```
 
-留空 API Key 时，插件优先复用账号已有的有效分组 Key；缺少 Key 的可用 OpenAI 分组会在登录时创建一把 `magpie-omniai-g<分组ID>`。刷新模型只读取现有 Key，不创建或改绑。
+留空 API Key 时，插件优先复用账号已有的有效分组 Key；缺少 Key 的可用分组（`openai`、`anthropic`、`gemini` 平台）会在登录时创建一把 `magpie-omniai-g<分组ID>`。刷新模型只读取现有 Key，不创建或改绑。
 
 ## 浏览器窗口
 
@@ -86,7 +86,29 @@ copy(JSON.stringify({
 
 ## 模型与分组
 
-实时模型以当前账号各 OpenAI 分组 Key 的 `/v1/models` 为准；同名模型保留一条，优先主分组，再按倍率排序。模型 ID 保持上游原名，分组路由存在账号元数据中，请求时使用该组 Key。
+### 按模型家族使用原生协议
+
+`sub.omniai.cc` 已关闭 OpenAI Chat Completions（`/v1/chat/completions` 返回 `400 chat_completions_disabled`），因此插件按模型 ID 家族选择上游原生协议，不再把所有模型都包装成 Responses：
+
+| 模型家族 | AI SDK 包 | 模型 base（`api.url` / `provider.api`） | 实际请求路径 |
+| --- | --- | --- | --- |
+| `claude*`（含 `anthropic/claude*`） | `@ai-sdk/anthropic` | `<origin>/v1` | `<origin>/v1/messages` |
+| `gemini*`（含 `google/gemini*`、`models/gemini*`） | `@ai-sdk/google` | `<origin>/v1beta` | `<origin>/v1beta/models/<apiId>:streamGenerateContent?alt=sse` |
+| `gpt*` / `chatgpt*` / `codex*` / `o1*` / `o3*` / `o4*` | `@ai-sdk/openai` | `<origin>/v1` | `<origin>/v1/responses` |
+| 其他（`deepseek` / `glm` / `kimi` / `minimax` / `qwen` / `grok` 等） | `@ai-sdk/openai`（回退 Responses） | `<origin>/v1` | `<origin>/v1/responses` |
+
+其他家族统一回退 Responses 是因为上游 `/v1/chat/completions` 已关闭。若模型列表在 `supported_endpoint_types` 中明确只声明 `anthropic` 或 `gemini`（不含 `openai`），也尊重对应的原生协议。
+
+模型条目同时写入 `api: { id, url, npm }` 与 `provider: { npm, api: url }`，`api.id` 在 Anthropic / Gemini 下去掉开头的 `models/` 前缀，其余家族保持原模型 ID。loader 只返回 `apiKey` 和自定义 `fetch`，不返回 `baseURL`，让每个模型的 `api.url` 生效；插件不会探测非 OpenAI Responses 模型的工具支持（当前模型列表也不触发额外探测请求）。
+
+### 分组与请求路由
+
+- 可用分组包括 `openai`、`anthropic`、`gemini`（以及未标 `platform`）且 `status === "active"` 的分组，其他平台或停用分组不纳入。
+- 实时模型以当前账号各可用分组 Key 的 `/v1/models` 为准；同名模型保留一条，优先倍率更低的分组（`listGroups` 按倍率升序排列）。模型条目 `id` 保持上游原名，分组路由保存为 `modelGroups`（模型 ID → 分组 ID）和 `groupKeys`（分组 ID → API Key）。
+- 请求时先从 body 的 `model` 字段、或 Gemini URL `/models/<id>:...` 路径提取模型 ID，再按 `modelGroups` 选择对应分组 Key；找不到分组映射时回退账号主 API Key。
+- Anthropic `/v1/messages` 请求发送 `x-api-key` 与 `authorization: Bearer <分组Key>`，默认 `anthropic-version: 2023-06-01`，非 `claude-cli/` 的 User-Agent 会设为 `claude-cli/2.1.357 (external, cli)`；Gemini 请求发送 `x-goog-api-key` 与 `authorization`，并在 `alt=sse` 时带 `accept: text/event-stream`。
+- 非 Responses 请求（Anthropic Messages、Gemini generateContent/streamGenerateContent、Chat Completions）保持原生 body 原样透传，不做 Responses 历史封装；若 Gemini 请求落到 `/v1/models/...`，loader 会兜底改为 `/v1beta/models/...`，Anthropic `/messages` 会补成 `/v1/messages`。
+- 只有 `/v1/responses` 且 body 含 `input` 的请求会进入 Responses 历史封装和轮次上限学习/重试逻辑（见下节）。跨 origin 的请求不会携带插件凭据（`authorization`、`x-api-key`、`x-goog-api-key`、`cookie`、`new-api-user` 均先移除）。
 
 ## 轮次限制处理与插件选项
 

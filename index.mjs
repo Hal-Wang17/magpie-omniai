@@ -13,6 +13,50 @@ const MODEL_SPECS = {
   "gpt-6-astra": { name: "GPT-6 Astra", context: 1050000, output: 128000 },
   "gpt-6.1-sol": { name: "GPT-6.1 Sol", context: 1050000, output: 128000 },
 }
+const OPENAI_NPM = "@ai-sdk/openai"
+const ANTHROPIC_NPM = "@ai-sdk/anthropic"
+const GOOGLE_NPM = "@ai-sdk/google"
+const ANTHROPIC_UA = "claude-cli/2.1.357 (external, cli)"
+const GROUP_PLATFORMS = ["openai", "anthropic", "gemini"]
+
+// 将 .../v1、.../v1beta 或裸 origin 归一为目标版本目录（默认 v1）。
+function protocolBaseUrl(baseUrl, version = "v1") {
+  const clean = String(baseUrl ?? `${SITE}/v1`).trim().replace(/\/+$/, "")
+  const stripped = clean.replace(/\/v1(?:beta)?$/i, "")
+  const v = String(version ?? "v1").replace(/^\/+|\/+$/g, "") || "v1"
+  return `${stripped}/${v}`
+}
+
+// sub.omniai.cc 已关闭 /v1/chat/completions（返回 400 chat_completions_disabled），
+// 因此按模型家族使用各自原生协议，其余模型一律回退 OpenAI Responses：
+// - claude*（含 anthropic/claude）-> @ai-sdk/anthropic（<origin>/v1/messages）
+// - gemini*（含 google/gemini、models/gemini）-> @ai-sdk/google（<origin>/v1beta/models/<apiId>:streamGenerateContent）
+// - gpt / chatgpt / codex / o1 / o3 / o4 -> @ai-sdk/openai（<origin>/v1/responses）
+// - 其他（deepseek/glm/kimi/minimax/qwen/grok 等）-> 因 chat_completions_disabled 回退 @ai-sdk/openai（Responses）
+// supported_endpoint_types 明确不含 openai 且只含 anthropic/gemini 时，尊重其声明的原生协议。
+function inferModelProtocol(modelId, supportedEndpointTypes) {
+  const id = String(modelId ?? "").trim()
+  const lower = id.replace(/^models\//i, "").toLowerCase()
+  const bare = lower.split("/").at(-1)
+  if (bare.startsWith("claude") || lower.startsWith("anthropic/claude")) return ANTHROPIC_NPM
+  if (bare.startsWith("gemini") || lower.startsWith("google/gemini")) return GOOGLE_NPM
+  const endpoints = Array.isArray(supportedEndpointTypes)
+    ? supportedEndpointTypes.map(type => String(type).toLowerCase())
+    : []
+  if (endpoints.length > 0 && !endpoints.includes("openai") && !endpoints.includes("openai-response")) {
+    if (endpoints.includes("anthropic")) return ANTHROPIC_NPM
+    if (endpoints.includes("gemini")) return GOOGLE_NPM
+  }
+  return OPENAI_NPM
+}
+
+function protocolForModel(modelId, baseUrl, supportedEndpointTypes) {
+  const npm = inferModelProtocol(modelId, supportedEndpointTypes)
+  const url = npm === GOOGLE_NPM ? protocolBaseUrl(baseUrl, "v1beta") : protocolBaseUrl(baseUrl, "v1")
+  const rawId = String(modelId ?? "")
+  const apiId = npm === OPENAI_NPM ? rawId : rawId.replace(/^models\//i, "")
+  return { npm, url, api: { id: apiId, url, npm }, provider: { npm, api: url } }
+}
 
 class ApiError extends Error {
   constructor(message, status, code) {
@@ -109,30 +153,36 @@ function tokenOf(auth) {
   return auth?.panelToken ?? ""
 }
 
-function modelEntry(id, name, baseUrl, group) {
+function modelEntry(modelOrId, name, baseUrl, group, supportedEndpointTypes) {
+  const modelObject = modelOrId && typeof modelOrId === "object" ? modelOrId : undefined
+  const id = String(modelObject ? modelObject.id : modelOrId)
+  const displayName = modelObject ? (modelObject.display_name ?? modelObject.name ?? name) : name
+  const endpoints = supportedEndpointTypes ?? modelObject?.supported_endpoint_types
+  const target = protocolForModel(id, baseUrl ?? `${SITE}/v1`, endpoints)
   const spec = MODEL_SPECS[id]
-  const reasoning = Boolean(spec)
+  const reasoning = Boolean(spec) || target.npm !== OPENAI_NPM || /^o[134]/i.test(target.api.id)
   const efforts = group?.maxEffort
     ? ["low", "medium", "high", "xhigh", "max"].slice(0, ["low", "medium", "high", "xhigh", "max"].indexOf(group.maxEffort) + 1)
     : ["low", "medium", "high", "xhigh", "max"]
-  const display = name ?? spec?.name ?? id
+  const display = displayName ?? spec?.name ?? id
   return {
     id,
     name: group ? `${display} · ${group.rate}×（${group.name}）` : display,
-    api: { id, url: baseUrl, npm: "@ai-sdk/openai" },
+    api: target.api,
+    provider: target.provider,
     limit: { context: spec?.context ?? 128000, output: spec?.output ?? 32768 },
     reasoning,
     tool_call: true,
-    modalities: { input: ["text"], output: ["text"] },
+    modalities: { input: ["text", "image"], output: ["text"] },
     capabilities: {
       temperature: !reasoning,
       reasoning,
       attachment: false,
       toolcall: true,
-      input: { text: true },
+      input: { text: true, image: true },
       output: { text: true },
     },
-    variants: reasoning ? Object.fromEntries(efforts.map(effort => [effort, { reasoningEffort: effort }])) : {},
+    variants: Object.fromEntries(efforts.map(effort => [effort, { reasoningEffort: effort }])),
     ...(group ? { rate: group.rate } : {}),
   }
 }
@@ -157,11 +207,13 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
     if (!Array.isArray(groups) || groups.some(group => !Number.isSafeInteger(group.id) || group.id <= 0)) {
       throw new Error("OmniAI 分组列表格式异常")
     }
-    return groups.filter(group => group.status === "active" && group.platform === "openai").map(group => ({
+    return groups.filter(group => group.status === "active" &&
+      (!group.platform || GROUP_PLATFORMS.includes(String(group.platform).toLowerCase()))).map(group => ({
       id: group.id,
       name: group.name,
       rate: group.rate_multiplier,
       maxEffort: group.max_reasoning_effort,
+      platform: group.platform ? String(group.platform).toLowerCase() : undefined,
     }))
   }
 
@@ -246,7 +298,7 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
     })
     const primaryGroup = routes.groups.find(group => routes.keys[group.id] === explicitKey)?.id ??
       routes.groups.find(group => routes.keys[group.id])?.id
-    if (!primaryGroup) throw new Error("账号没有可用的 OpenAI 分组或 API Key")
+    if (!primaryGroup) throw new Error("账号没有可用的分组或 API Key")
     const key = explicitKey || routes.keys[primaryGroup]
     await listModels(key, signal)
     return {
@@ -267,36 +319,87 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
   async function loader(getAuth) {
     const auth = await getAuth()
     if (!keyOf(auth)) return {}
+    const origin = new URL(baseUrl).origin
     return {
-      baseURL: baseUrl,
       apiKey: keyOf(auth),
       async fetch(target, init = {}) {
-        const url = new URL(target instanceof Request ? target.url : String(target), baseUrl + "/")
-        const headers = new Headers(init.headers ?? (target instanceof Request ? target.headers : undefined))
-        if (url.origin !== new URL(baseUrl).origin) {
-          headers.delete("authorization")
-          headers.delete("x-api-key")
-          headers.delete("x-goog-api-key")
-          return fetch(target, { ...init, headers, redirect: "manual" })
+        const request = target instanceof Request ? target : undefined
+        const url = new URL(request?.url ?? String(target), baseUrl + "/")
+        const headers = new Headers(init.headers ?? request?.headers)
+        for (const name of ["authorization", "x-api-key", "x-goog-api-key", "cookie", "new-api-user"]) headers.delete(name)
+        if (url.origin !== origin) {
+          return fetch(request ?? url, { ...init, signal: init.signal ?? request?.signal, headers, redirect: "manual" })
         }
-        const current = await getAuth()
-        const key = keyOf(current)
-        const source = init.body ?? (target instanceof Request && target.body ? await target.clone().text() : undefined)
-        const isResponses = /\/responses\/?$/.test(url.pathname) && !headers.get("content-type")?.includes("multipart")
-        const original = isResponses && source != null
-          ? JSON.parse(typeof source === "string" ? source : new TextDecoder().decode(source)) : undefined
-        const group = original?.model ? current.metadata?.modelGroups?.[original.model] : undefined
-        const routedKey = group ? current.metadata.groupKeys[group] : key
+        const current = (await getAuth()) ?? auth
+        const source = init.body ?? (request?.body ? await request.clone().text() : undefined)
+        let parsed
+        if (source != null && !headers.get("content-type")?.includes("multipart")) {
+          try {
+            parsed = JSON.parse(typeof source === "string" ? source : new TextDecoder().decode(source))
+          } catch {
+            parsed = undefined
+          }
+        }
+        // Gemini 原生 body 不带 model，从 /models/<id>:<action> 路径解码提取以命中分组 Key。
+        let pathModel = ""
+        const pathMatch = url.pathname.match(/\/models\/([^:/]+(?:\/[^:/]+)?):/)
+        if (pathMatch) {
+          try { pathModel = decodeURIComponent(pathMatch[1]) } catch { pathModel = pathMatch[1] }
+        }
+        const modelId = parsed?.model ?? (pathModel || undefined)
+        const modelGroups = current.metadata?.modelGroups ?? {}
+        const candidates = [modelId, pathModel, modelId && !modelId.startsWith("models/") ? `models/${modelId}` : undefined]
+        let group
+        for (const candidate of candidates) {
+          if (candidate != null && candidate !== "" && modelGroups[candidate] !== undefined) {
+            group = modelGroups[candidate]
+            break
+          }
+        }
+        const routedKey = (group !== undefined ? current.metadata?.groupKeys?.[group] : undefined) || keyOf(current)
         if (!routedKey) throw new Error("该模型的分组 API Key 不可用，请重新登录 OmniAI")
-        headers.set("authorization", `Bearer ${routedKey}`)
-        headers.delete("x-api-key")
-        headers.delete("x-goog-api-key")
-        if (options.userAgent) headers.set("user-agent", options.userAgent)
-        if (!original || !Array.isArray(original.input)) {
-          return fetch(target, { ...init, headers, body: source, redirect: "manual" })
+        const method = init.method ?? request?.method ?? (source !== undefined ? "POST" : "GET")
+        const settings = { ...init, method, signal: init.signal ?? request?.signal, headers, redirect: "manual" }
+        const isResponses = /\/responses\/?$/.test(url.pathname) && parsed !== null && typeof parsed === "object" && "input" in parsed
+
+        if (!isResponses) {
+          // Anthropic /messages、Gemini /models/...:...、Chat /chat/completions 保持原生 body 透传。
+          const targetUrl = new URL(url)
+          const isAnthropic = /\/(?:v1\/)?messages\/?$/i.test(targetUrl.pathname)
+          const isGemini = /\/models\/.+:(?:streamGenerateContent|generateContent|countTokens)$/i.test(targetUrl.pathname)
+          if (isGemini && /\/v1\/models\//i.test(targetUrl.pathname) && !/\/v1beta\/models\//i.test(targetUrl.pathname)) {
+            targetUrl.pathname = targetUrl.pathname.replace(/\/v1\/models\//i, "/v1beta/models/")
+          } else if (isAnthropic && !/\/v1\/messages\/?$/i.test(targetUrl.pathname)) {
+            targetUrl.pathname = targetUrl.pathname.replace(/(?:\/v1)?\/messages\/?$/i, "") + "/v1/messages"
+          }
+          headers.delete("content-length")
+          if (isAnthropic) {
+            headers.set("x-api-key", routedKey)
+            headers.set("authorization", `Bearer ${routedKey}`)
+            if (!headers.has("anthropic-version")) headers.set("anthropic-version", "2023-06-01")
+            if (!/^claude-cli\//i.test(headers.get("user-agent") ?? "")) headers.set("user-agent", ANTHROPIC_UA)
+          } else if (isGemini) {
+            headers.set("x-goog-api-key", routedKey)
+            headers.set("authorization", `Bearer ${routedKey}`)
+            if (targetUrl.searchParams.get("alt") === "sse") headers.set("accept", "text/event-stream")
+          } else {
+            headers.set("authorization", `Bearer ${routedKey}`)
+            if (options.userAgent) headers.set("user-agent", options.userAgent)
+          }
+          if (source === undefined || method === "GET" || method === "HEAD") delete settings.body
+          else settings.body = source
+          return fetch(targetUrl, settings)
         }
-        const userScope = turnLimitScope(baseUrl, routedKey, original.model)
-        const modelScope = turnLimitScope(baseUrl, routedKey, original.model, "model")
+
+        headers.set("authorization", `Bearer ${routedKey}`)
+        if (options.userAgent) headers.set("user-agent", options.userAgent)
+        if (!Array.isArray(parsed.input)) {
+          headers.delete("content-length")
+          return fetch(url, { ...settings, body: source })
+        }
+        const original = parsed
+        const userScope = turnLimitScope(url, routedKey, original.model)
+        const modelScope = turnLimitScope(url, routedKey, original.model, "model")
         const pack = async () => {
           const enabled = historyPacking()
           if (!enabled) return original
@@ -314,7 +417,7 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
               ? Math.floor(Math.min(feedback.rejectedAt, sentModels) / 2) : Math.max(0, feedback.limit - 5)
             await turnLimits.remember(modelScope, budget, "model")
           }
-          const response = await fetch(target, { ...init, headers, body: JSON.stringify(body), redirect: "manual" })
+          const response = await fetch(url, { ...settings, body: JSON.stringify(body) })
           const inspected = await inspectStreamTurnLimit(response,
             (_limit, feedback) => remember(feedback), { peek: retryable && enabled })
           const streamed = inspected.response.headers.get("content-type")?.includes("text/event-stream")
@@ -510,13 +613,13 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
           if (!key) continue
           for (const model of await listModels(key, signal)) {
             if (entries[model.id]) continue
-            entries[model.id] = modelEntry(model.id, model.display_name, baseUrl, group)
+            entries[model.id] = modelEntry(model.id, model.display_name, baseUrl, group, model.supported_endpoint_types)
             modelGroups[model.id] = group.id
           }
         }
         if (!Object.keys(entries).length) {
           for (const model of await listModels(keyOf(auth), signal)) {
-            entries[model.id] = modelEntry(model.id, model.display_name, baseUrl)
+            entries[model.id] = modelEntry(model.id, model.display_name, baseUrl, undefined, model.supported_endpoint_types)
           }
           return entries
         }
@@ -531,4 +634,11 @@ export const OmniAiPlugin = async (input = {}, options = {}) => {
   }
 }
 
-export const _internal = { parseTokenInput, readCheckin }
+export const _internal = {
+  parseTokenInput,
+  readCheckin,
+  inferModelProtocol,
+  protocolForModel,
+  protocolBaseUrl,
+  modelEntry,
+}
